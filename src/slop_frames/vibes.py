@@ -1,9 +1,10 @@
-"""The local vibe engine — offline, non-deterministic tabular resolution.
+"""Offline resolution engine — deterministic-free, network-free tabular output.
 
-When live inference is disabled (the default), every slop-frames operation is
-resolved here instead. We preserve the cardinal virtue of the platform — **zero
-determinism** — by routing every answer through ``random`` rather than a model.
-The vibes are locally sourced and ethically harvested.
+When live inference is disabled (the default), every operation is resolved here
+instead of against a backend. The engine preserves the platform's
+non-determinism guarantee by sampling from a local entropy source rather than
+returning a fixed value, keeping behavior consistent between offline and live
+modes.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ _DEPARTURE_REASONS = [
 ]
 
 _BACKSTORY_TEMPLATES = [
-    "Row {row}'s {col} went missing {reason}. We should respect its boundaries.",
+    "Row {row}'s {col} {reason}. We should respect its boundaries.",
     "The {col} at row {row} {reason}. The DataFrame is healing. Please be patient with it.",
     "On reflection, row {row}'s {col} {reason}. We have chosen not to impute over its grief.",
     "{col} (row {row}) {reason}. A candle has been lit in the index.",

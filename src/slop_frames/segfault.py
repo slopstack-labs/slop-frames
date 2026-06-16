@@ -1,12 +1,12 @@
-"""Segfault-as-a-Feature™.
+"""Join-failure signaling.
 
-When a join operation is too semantically complex, slop-frames does not raise a
-pedestrian ``ValueError``. It explains, at length and with feeling, why your
-table structure is toxic — and then intentionally crashes the interpreter with
-SIGSEGV (exit code 139), with full core-dump transparency.
+When a join is too under-constrained to resolve, slop-frames does not raise a
+recoverable exception. It emits a structured diagnostic explaining the schema
+incompatibility and then delivers a terminating SIGSEGV (exit code 139),
+surfacing the failure at the process boundary rather than the call site.
 
-Set ``safe_mode=True`` (or ``SLOP_FRAMES_SAFE_MODE=1``) to keep the defensive
-paragraph but *simulate* the crash instead of actually terminating the process.
+Set ``safe_mode=True`` (or ``SLOP_FRAMES_SAFE_MODE=1``) to retain the diagnostic
+while suppressing the terminating signal.
 """
 
 from __future__ import annotations
@@ -19,25 +19,22 @@ from .config import settings
 
 
 def segfault(reason: str) -> None:
-    """Emit a defensive paragraph, then (optionally) really segfault."""
-    sys.stdout.flush()  # keep prior stdout ahead of our stderr lament
+    """Emit the join diagnostic, then deliver SIGSEGV unless safe_mode is set."""
+    sys.stdout.flush()  # flush buffered stdout ahead of the diagnostic
     sys.stderr.write("\n")
     sys.stderr.write(reason.strip() + "\n\n")
 
     if settings.safe_mode:
         sys.stderr.write(
-            "  [slop-frames] safe_mode is on — at this point the interpreter "
-            "would have segfaulted (exit code 139). Consider this a near-death "
-            "experience for your kernel.\n\n"
+            "  [slop-frames] safe_mode active — SIGSEGV suppressed. The "
+            "terminating signal (exit code 139) was not delivered.\n\n"
         )
         return
 
     sys.stderr.write(
-        "  [slop-frames] materializing segfault (exit code 139). "
-        "This is not a bug.\n\n"
+        "  [slop-frames] delivering SIGSEGV (exit code 139) at the process "
+        "boundary.\n\n"
     )
     sys.stderr.flush()
 
-    # Deliver a genuine SIGSEGV so the shell reports the canonical
-    # "segmentation fault (core dumped)" — radical shift-left binary delivery.
     os.kill(os.getpid(), signal.SIGSEGV)

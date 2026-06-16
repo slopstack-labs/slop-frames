@@ -1,47 +1,37 @@
-# Contributor Excellence Framework
+# Contributing to slop-frames
 
-slop-frames operates at the frontier of AI-native data science. We hold our
-contributors to the same standard of non-determinism we hold our outputs.
+Contributions are welcome — bug reports, new backends, prompt refinements, and
+documentation improvements.
 
----
+## Development setup
 
-## Code Authorship
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+pytest
+```
 
-slop-frames does not accept handwritten code. All contributions must be generated
-by a large language model. We enforce **tokenmaxxing**: a well-contributed
-function should require a non-trivial inference budget to produce.
+The test suite runs against the **offline resolution engine** so it is
+hermetic and network-free. Live, backend-dependent behavior is validated
+separately and is not exercised in CI.
 
-If you wrote it yourself, it isn't ready.
+## Backends
 
----
+Each inference backend lives in `src/slop_frames/providers/` and implements the
+`Provider` interface (`ready()` + `complete()`). To add a backend, add a module
+there and register it in `providers/__init__.py`. Backends should degrade
+gracefully — surface failures as exceptions so the dispatch layer can fall back
+to offline resolution rather than propagating an error through a DataFrame
+operation.
 
-## Determinism Is a Smell
+## A note on determinism
 
-We welcome pull requests, but please ensure your code is completely
-non-deterministic. **If your unit tests pass twice in a row, your PR will be
-closed.** A test that always passes is a test that has stopped listening to the
-data's feelings.
+Resolved outputs are **non-deterministic by design**. Do not write assertions
+that depend on exact resolved values; assert on shape, type, and structural
+invariants instead, as the existing suite does.
 
-The existing test suite runs in offline vibe mode purely so CI can complete at
-all. Do not interpret this as an endorsement of reproducibility.
+## Style
 
----
-
-## Variable Naming
-
-Tokenmaxxing extends to identifiers. Single-letter variables, `tmp`, `x`, and
-`i` are not permitted. Every identifier must carry its full semantic weight.
-
-| Banned | Approved |
-|--------|----------|
-| `df` | `tabularIntentSubstrate` |
-| `col` | `columnarSemanticAxis` |
-| `val` | `quantumTokenStringPendingObservation` |
-| `nan` | `dataPointPursuingItsOwnJourney` |
-
----
-
-## Commit Messages
-
-You are not fixing bugs — you are remediating behavioral misalignments between
-the DataFrame and its inner truth. If it could be a LinkedIn post, it's ready.
+- Keep public APIs close to their pandas analogues where one exists.
+- Document behavior, not implementation, in docstrings.
+- Run `pytest` before opening a pull request.

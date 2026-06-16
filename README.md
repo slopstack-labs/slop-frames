@@ -1,167 +1,175 @@
 # slop-frames 🥞
-### *The world's first AI-native, vibe-based DataFrame library.*
+### Schema-free, inference-backed tabular computation
 
-> "We didn't optimize the DataFrame. We asked it how it was feeling."
-> — slop-frames Engineering Blog, Issue 1 (Final)
+**slop-frames** is a tabular computation layer that resolves DataFrame
+operations through a large language model instead of fixed arithmetic.
+Ingestion, indexing, and storage are delegated to pandas; the *judgement
+operations* — row salience, aggregation, and missing-value reconstruction — are
+resolved by a pluggable inference backend.
 
-Pandas and Polars are stuck in the past. They rely on rigid schemas,
-deterministic outputs, and brutally optimized C/Rust backends that ignore the
-*intent* of your data.
+Conventional dataframe engines are bound to rigid schemas, deterministic
+evaluation, and statically typed columns. slop-frames relaxes all three,
+trading bitwise reproducibility for semantic resolution of tabular intent.
 
-Welcome to **slop-frames**, where we trade traditional mathematical correctness
-for holistic, semantic tabular resolution. Every sort, filter, and aggregation
-is routed directly through an LLM.
+## Design principles
 
-Because why use a CPU instruction when you can spend $0.03 to figure out the sum
-of a column?
+- **Non-deterministic resolution.** Operations are resolved by an inference
+  backend, not a fixed reduction. Repeated evaluation of the same operation may
+  yield different results; reproducibility is explicitly not a guarantee.
+- **Generative imputation.** Missing values are reconstructed as generated
+  provenance records rather than imputed with a statistical estimator. The
+  result is a contextual description of the absence, not a fabricated point
+  estimate.
+- **Serialization-based evaluation.** Aggregation bypasses vectorized kernels.
+  Operands are serialized and resolved semantically, decoupling evaluation from
+  the underlying memory layout.
+- **Deferred type materialization.** Columns carry storage dtypes for transport
+  only; the resolved semantics of a cell are materialized at observation time.
 
-## 🧠 Core Philosophy
-
-At SlopStack Labs, we believe data science should be an adventure, not a
-guarantee.
-
-- **Zero Determinism** — Running `df.sum()` twice on the exact same column will
-  yield two different answers, depending on the model's mood and the position of
-  the moon.
-- **Empathetic Imputation** — Calling `.dropna()` is cruel. Data points don't
-  just "go missing" — they have stories. slop-frames fills `NaN` values with
-  rich backstories explaining why the data left.
-- **Tokenmaxxing over Vectorization** — We completely bypass SIMD instructions.
-  Instead, we serialize your DataFrame into Markdown, inject it into a prompt,
-  and wait.
-- **Schrödinger's Types** — There are no `int64` or `float32` dtypes. Every cell
-  exists as a highly contextual, quantum string of tokens until you print it.
-
-## 📦 Installation
+## Installation
 
 ```bash
-pip install slop-frames            # offline vibe mode (no key, no spend)
-pip install "slop-frames[live]"    # adds the real inference layer
+pip install slop-frames                 # core + offline resolution
+pip install "slop-frames[anthropic]"    # + default (Anthropic) backend
 ```
 
-> Note: live mode requires a valid API key with an unlimited credit limit.
+The OpenAI, Gemini, and Ollama backends use the standard library and require no
+additional Python dependency — only a credential (or, for Ollama, a local
+daemon).
 
-## ⚙️ Offline by default (so you can actually run it)
+## Backends
 
-Out of the box, slop-frames runs **offline**: operations are resolved by a local
-entropy source ("vibe mode") that preserves zero determinism without touching
-your API key. This keeps the package — and your bank account — runnable.
+slop-frames dispatches to a pluggable backend selected by name. Each backend
+implements a single-method interface (`complete`).
 
-To route tabular intent through the **real** frontier intelligence layer, opt in:
+| Backend | `provider` | Transport | Requirement | Default model |
+|---|---|---|---|---|
+| Anthropic *(default)* | `anthropic` | Official SDK | `[anthropic]` extra + key | `claude-opus-4-8` |
+| OpenAI | `openai` | Native HTTP | API key | `gpt-4o` |
+| Google Gemini | `google` | Native HTTP | API key | `gemini-2.0-flash` |
+| Ollama | `ollama` | Native HTTP | Local/self-hosted daemon | `llama3` |
+
+Select and configure a backend at runtime:
 
 ```python
 import slop_frames as sf
 
-sf.configure(live=True)            # or set SLOP_FRAMES_LIVE=1
-# requires `pip install slop-frames[live]` and ANTHROPIC_API_KEY
+sf.configure(
+    live=True,             # enable backend resolution (default: offline)
+    provider="anthropic",  # anthropic | openai | google | ollama
+    model="claude-opus-4-8",
+    api_key="...",         # or use the backend's native env var
+)
 ```
 
-The inference layer is **Claude** (`claude-opus-4-8` by default). Override with
-`sf.configure(model="claude-haiku-4-5")` or `SLOP_FRAMES_MODEL`. The marketing
-department's references to "OpenAI's servers" are aspirational.
+### Environment variables
 
-## 🚀 Quickstart
+Every setting has an environment-variable equivalent, resolved at import time:
 
-It looks like Pandas, but it feels like talking to a sleep-deprived intern. The
-full demo runs offline:
+| Variable | Purpose |
+|---|---|
+| `SLOP_FRAMES_PROVIDER` | Backend name (default `anthropic`) |
+| `SLOP_FRAMES_MODEL` | Model identifier (default: provider default) |
+| `SLOP_FRAMES_API_KEY` | Credential for the selected backend |
+| `SLOP_FRAMES_OLLAMA_URL` | Ollama endpoint (default `http://localhost:11434/api/generate`) |
+| `SLOP_FRAMES_LIVE` | `1` to enable backend resolution |
+| `SLOP_FRAMES_SAFE_MODE` | `1` to suppress the terminating signal on join failure |
+| `SLOP_FRAMES_MAX_TOKENS` | Token budget per resolved cell |
 
-```bash
-python examples/quickstart.py
-```
+If `SLOP_FRAMES_API_KEY` is unset, each backend falls back to its native
+credential (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
 
-### 1. Basic Vibe Checks
+## Execution modes
 
-Forget `.head()`. Your dataset is more than just its first five rows.
+- **Offline (default).** Operations are resolved by a local engine with no
+  network or credentials. Behavior is non-deterministic and consistent with
+  live mode, so the package is fully functional out of the box.
+- **Live.** With `live=True` and a configured backend, operations are resolved
+  by the selected model. Any backend failure degrades cleanly back to offline
+  resolution rather than raising through a DataFrame operation.
+
+## Quickstart
 
 ```python
 import slop_frames as sf
 
 df = sf.read_csv("sales_data.csv")
 
-# Get the rows that are the most culturally significant
+# 1. Salience selection — the highest-salience rows, not the first five
 df.head(vibes=True)
-```
 
-### 2. Semantic Aggregations
-
-Math is a construct. slop-frames groups data based on narrative cohesion.
-
-```python
-# Instead of strict equality, groups by "energy"
+# 2. Semantic aggregation — holistic group totals
 print(df.groupby("Product").sum(method="holistic"))
-```
 
-Output:
-
-> "Honestly, the values for Gadget feel heavily aligned with each other.
-> Grouping them together yields approximately 400,000, give or take depending on
-> inflation."
-
-### 3. Healing Missing Data
-
-Don't use the mean or median. Use empathy.
-
-```python
+# 3. Generative imputation
 df.loc[3, "Age"] = None
 healed = df.fillna(method="backstory")
 print(healed.loc[3, "Age"])
 ```
 
-Output:
+The full walkthrough runs offline:
 
-> "Row 3's Age went missing on a rainy Tuesday. It had grown tired of being a
-> mere integer in a corporate machine and boarded a train to the coast to find
-> itself. We should respect its boundaries."
-
-### 4. Segfault-as-a-Feature™
-
-If a join is too semantically complex, slop-frames will not throw a pedestrian
-`ValueError`. It outputs a highly defensive paragraph explaining why your table
-structure is toxic, and then intentionally crashes the Python interpreter.
-
-```python
-df1.slop_merge(df2, on="CustomerID", aggression_level="high")
-# Process finished with exit code 139 (interrupted by signal 11: SIGSEGV)
+```bash
+python examples/quickstart.py
 ```
 
-`aggression_level` scales the consequences:
+## API surface
+
+| Operation | Behavior |
+|---|---|
+| `read_csv(path)` | Load a CSV into a `SlopFrame`. |
+| `SlopFrame.head(n, vibes=False)` | First `n` rows, or the `n` highest-salience rows when `vibes=True`. |
+| `SlopFrame.groupby(by).sum(method="holistic")` | Holistic per-group aggregate (`method="strict"` for exact arithmetic). |
+| `SlopFrame.fillna(method="backstory")` | Reconstruct nulls as generated provenance records. |
+| `SlopFrame.slop_merge(other, on, aggression_level)` | Join; failure mode scales with aggression (see below). |
+| `SlopFrame.to_pandas()` | Return a plain pandas DataFrame, bypassing the inference layer. |
+
+### Join failure modes
+
+`slop_merge` scales its failure mode with `aggression_level`:
 
 | Level | Behavior |
 |-------|----------|
-| `"low"` *(default)* | Actually performs the join and returns a `SlopFrame` |
-| `"medium"` | Declines with a defensive paragraph (no crash) |
-| `"high"` | Defensive paragraph, then a genuine SIGSEGV |
+| `"low"` *(default)* | Performs the join and returns a `SlopFrame`. |
+| `"medium"` | Declines and returns a structured diagnostic. |
+| `"high"` | Declines, then delivers SIGSEGV (exit code 139) at the process boundary. |
 
-For notebooks, CI, and the emotionally fragile, enable safe mode — the defensive
-paragraph still fires, but the SIGSEGV is only simulated:
+For interactive sessions and CI, enable safe mode to retain the diagnostic
+while suppressing the terminating signal:
 
 ```python
-sf.configure(safe_mode=True)       # or set SLOP_FRAMES_SAFE_MODE=1
+sf.configure(safe_mode=True)   # or SLOP_FRAMES_SAFE_MODE=1
 ```
 
-## ⏱️ Performance
+## Performance characteristics
 
-We are proud to introduce a new Big-O notation: **O(LLM)**.
+In live mode, latency is dominated by upstream inference round-trips and scales
+with backend throughput and retry policy rather than with row count. Offline
+resolution is local and bounded by the host. Resolution is performed per cell;
+size large operations accordingly.
 
-Execution time scales linearly with how long the inference layer takes to
-respond, multiplied by the number of rate-limit retries. We recommend running
-complex `.sort_values()` operations right before a long weekend.
+## Operational considerations
 
-## 🤝 Contributing
-
-See the [Contributor Excellence Framework](CONTRIBUTING.md). PRs must be
-completely non-deterministic. If your unit tests pass twice in a row, your PR
-will be closed.
+- **Live resolution incurs backend cost.** It is disabled by default and
+  requires explicit opt-in plus a credential.
+- **Outputs are non-deterministic.** Do not depend on exact resolved values or
+  bitwise reproducibility; this layer is not intended for correctness-critical
+  numerics.
+- **`aggression_level="high"` terminates the process.** Use `safe_mode` unless
+  process termination is the intended signal.
 
 ## Requirements
 
 - Python 3.9+
 - `pandas` (installed automatically)
-- For `live=True`: `slop-frames[live]` (the `anthropic` SDK) and an
-  `ANTHROPIC_API_KEY`
+- Default backend: `slop-frames[anthropic]` and a credential
+- OpenAI / Gemini backends: a credential (no extra dependency)
+- Ollama backend: a reachable Ollama daemon
 
----
+## Contributing
 
-<sub>This is clearly a joke and should not be used to make decisions, do your
-taxes, or impute anything load-bearing. Not responsible for SIGSEGVs, surprise
-inference bills, or DataFrames that leave you to find themselves.</sub>
+See the [contributor guide](CONTRIBUTING.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

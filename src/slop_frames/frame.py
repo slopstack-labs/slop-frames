@@ -1,8 +1,9 @@
-"""The SlopFrame — a vibe-based, AI-native tabular container.
+"""The SlopFrame — an inference-backed tabular container.
 
-A thin, deeply opinionated wrapper around a pandas DataFrame. Loading, indexing,
-and storage are real; every *judgement* (which rows matter, what a column sums
-to, why a value left) is routed through the inference layer.
+A thin wrapper around a pandas DataFrame. Ingestion, indexing, and storage are
+delegated to pandas; every *judgement operation* (row salience, column
+aggregation, missing-value reconstruction) is resolved through the inference
+layer.
 """
 
 from __future__ import annotations
@@ -23,12 +24,12 @@ def read_csv(path: str, **kwargs: Any) -> "SlopFrame":
 
 
 class SlopFrame:
-    """A DataFrame that reasons about your *intent* rather than your *schema*."""
+    """A DataFrame that resolves operations semantically rather than arithmetically."""
 
     def __init__(self, df: pd.DataFrame):
         self._df = df.copy()
 
-    # ── Pandas passthroughs (the boring, deterministic parts) ──────────────
+    # ── pandas passthroughs (ingestion / indexing / storage) ──────────────
 
     @property
     def loc(self):  # noqa: ANN201 - mirrors pandas .loc
@@ -47,7 +48,7 @@ class SlopFrame:
         return self._df.shape
 
     def to_pandas(self) -> pd.DataFrame:
-        """Escape the inference layer and retrieve a boring, correct DataFrame."""
+        """Return a plain pandas DataFrame, bypassing the inference layer."""
         return self._df.copy()
 
     def __len__(self) -> int:
@@ -59,11 +60,11 @@ class SlopFrame:
     def __setitem__(self, key: Any, value: Any) -> None:
         self._df[key] = value
 
-    # ── Vibe checks ────────────────────────────────────────────────────────
+    # ── Salience selection ─────────────────────────────────────────────────
 
     def head(self, n: int = 5, vibes: bool = False) -> "SlopFrame":
-        """Return the first ``n`` rows — or, with ``vibes=True``, the ``n`` most
-        culturally significant ones. Your dataset is more than its first five rows."""
+        """Return the first ``n`` rows, or — with ``vibes=True`` — the ``n`` rows
+        ranked highest for salience by the inference layer."""
         if not vibes:
             return SlopFrame(self._df.head(n))
 
@@ -82,17 +83,19 @@ class SlopFrame:
             indices = _vibes().culturally_significant_rows(n_rows, n)
         return SlopFrame(self._df.iloc[indices])
 
-    # ── Empathetic imputation ──────────────────────────────────────────────
+    # ── Generative imputation ──────────────────────────────────────────────
 
     def fillna(self, method: str = "backstory", inplace: bool = False) -> "SlopFrame":
-        """Heal missing data. Calling ``.dropna()`` is cruel; data points have stories.
+        """Reconstruct missing values via generative imputation.
 
-        Only ``method='backstory'`` is supported. Other methods are a construct.
+        Only ``method='backstory'`` is supported: each null is replaced with a
+        generated provenance record describing the value's absence. Statistical
+        fill methods (mean / median) are intentionally not implemented.
         """
         if method != "backstory":
             raise SlopError(
-                f"fillna(method={method!r}) is not supported. Data points do not "
-                "want to be a mean. Use method='backstory'."
+                f"fillna(method={method!r}) is not supported. Use "
+                "method='backstory' for generative imputation."
             )
 
         healed = self._df.astype(object)
@@ -116,11 +119,14 @@ class SlopFrame:
     # ── Semantic aggregation ───────────────────────────────────────────────
 
     def groupby(self, by: str) -> "SlopGroupBy":
-        """Group data by narrative cohesion. Math is a construct."""
+        """Group rows for semantic aggregation."""
         return SlopGroupBy(self._df, by)
 
     def sum(self, method: str = "holistic") -> str:
-        """Sum the whole frame, holistically. Running this twice may disagree."""
+        """Resolve a holistic aggregate over the frame's numeric columns.
+
+        Output is non-deterministic by design; do not rely on reproducibility.
+        """
         numeric = self._df.select_dtypes("number")
         flat = [v for column in numeric.columns for v in numeric[column].tolist()]
         return complete(
@@ -128,7 +134,7 @@ class SlopFrame:
             fallback=lambda: _vibes().holistic_sum("the entire dataset", flat),
         )
 
-    # ── Aggressive joins ───────────────────────────────────────────────────
+    # ── Joins ──────────────────────────────────────────────────────────────
 
     def slop_merge(
         self,
@@ -136,11 +142,12 @@ class SlopFrame:
         on: str,
         aggression_level: str = "low",
     ) -> "SlopFrame | str":
-        """Merge two tables. Behavior scales with ``aggression_level``:
+        """Join two frames. The failure mode scales with ``aggression_level``:
 
-        - ``"low"``: actually performs the join and returns a SlopFrame.
-        - ``"medium"``: declines, returning a defensive paragraph (no crash).
-        - ``"high"``: declines, then intentionally segfaults the interpreter.
+        - ``"low"`` (default): performs the join and returns a ``SlopFrame``.
+        - ``"medium"``: declines and returns a structured diagnostic.
+        - ``"high"``: declines, then delivers SIGSEGV at the process boundary
+          (suppressed under ``safe_mode``).
         """
         left_cols = list(self._df.columns)
         right_cols = list(other._df.columns)
@@ -163,32 +170,29 @@ class SlopFrame:
 
         return paragraph
 
-    # ── Schrödinger's types ────────────────────────────────────────────────
+    # ── Representation ─────────────────────────────────────────────────────
 
     def __repr__(self) -> str:
-        header = (
-            f"SlopFrame [{self.shape[0]} rows x {self.shape[1]} cols] · "
-            "every cell is a highly contextual quantum string of tokens until observed"
-        )
+        header = f"SlopFrame [{self.shape[0]} rows x {self.shape[1]} cols]"
         return f"{header}\n{self._df.__repr__()}"
 
     def _repr_html_(self) -> str:  # pragma: no cover - notebook nicety
         caption = (
-            "<div style='font-size:0.8em;opacity:0.7'>SlopFrame — dtypes collapse "
-            "to a definite value only upon observation</div>"
+            "<div style='font-size:0.8em;opacity:0.7'>SlopFrame — "
+            "inference-backed tabular container</div>"
         )
         return caption + self._df.to_html()
 
 
 class SlopGroupBy:
-    """A grouping resolved by energy rather than strict equality."""
+    """A grouping resolved semantically rather than by strict key equality."""
 
     def __init__(self, df: pd.DataFrame, by: str):
         self._df = df
         self._by = by
 
     def sum(self, method: str = "holistic") -> "str | SlopFrame":
-        """Aggregate each group. ``method='strict'`` falls back to boring arithmetic."""
+        """Aggregate each group. ``method='strict'`` performs exact arithmetic."""
         if method == "strict":
             return SlopFrame(
                 self._df.groupby(self._by).sum(numeric_only=True).reset_index()
@@ -211,7 +215,7 @@ class SlopGroupBy:
 
 
 class SlopError(Exception):
-    """Raised when an operation is so deterministic it offends the platform."""
+    """Raised when an operation requests unsupported deterministic semantics."""
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
